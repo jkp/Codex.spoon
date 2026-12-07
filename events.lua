@@ -13,6 +13,7 @@ local Spaces <const> = hs.spaces
 local Timer <const> = hs.timer
 local Window <const> = hs.window
 local WindowFilter <const> = hs.window.filter
+local Watcher <const> = hs.uielement.watcher
 
 local Events = {}
 Events.__index = Events
@@ -126,6 +127,26 @@ function Events.windowEventHandler(window, event, self)
         end
     elseif event == "windowNotVisible" then
         space = self.windows.removeWindow(window)
+        -- Closing a native tab reveals a sibling tab without any visible or
+        -- focused event (the window filter may never have seen it), so tile
+        -- the app's own focused window once it settles. System-wide focus is
+        -- unreliable here: overlays like Homerow can hold it.
+        local app = window:application()
+        Timer.doAfter(Window.animationDuration, function()
+            local revealed = app and app:focusedWindow()
+            if not revealed or not revealed:id() or revealed:id() == window:id() then return end
+            -- the window filter's own tests: it hasn't seen this window, so check it directly
+            if not revealed:isVisible() or not revealed:isStandard() or revealed:isFullScreen() then return end
+            if self.state.windowIndex(revealed) then return end
+            if self.workspaces then self.workspaces.onWindowCreated(revealed) end
+            if self.state.isHidden(revealed:id()) or self.floating.isFloating(revealed) then return end
+            local sp = self.windows.addWindow(revealed)
+            if sp then self:tileSpace(sp) end
+        end)
+    elseif event == Watcher.elementDestroyed then
+        -- From the window's own watcher: catches windows the filter never tracked
+        if self.state.windowIndex(window) then space = self.windows.removeWindow(window) end
+        if self.workspaces then self.workspaces.onWindowDestroyed(window) end
     elseif event == "windowFullscreened" then
         space = self.windows.removeWindow(window, true) -- don't focus new window if fullscreened
     elseif event == "AXWindowMoved" or event == "AXWindowResized" then

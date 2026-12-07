@@ -52,6 +52,9 @@ function M.mock_window(id, title, frame, app_name, app_pid)
         end,
         tabCount = function() return 0 end,
         isMaximizable = function() return true end,
+        isVisible = function() return true end,
+        isStandard = function() return true end,
+        isFullScreen = function() return false end,
         newWatcher = function()
             return {
                 start = function() end,
@@ -195,6 +198,7 @@ function M.init_mocks(modules)
             watcher = {
                 windowMoved = "windowMoved",
                 windowResized = "windowResized",
+                elementDestroyed = "AXUIElementDestroyed",
             },
         },
         window = {

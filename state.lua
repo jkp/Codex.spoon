@@ -116,7 +116,8 @@ end
 function State.uiWatcherCreate(window)
     local id = window:id()
     ui_watchers[id] = window:newWatcher(
-        function(window, event, _, self)
+        -- pass the tracked window: a destroyed element can no longer report its id
+        function(_, event, _, self)
             codex.events.windowEventHandler(window, event, self)
         end, codex)
     State.uiWatcherStart(id)
@@ -133,7 +134,7 @@ end
 ---@param id number Window ID
 function State.uiWatcherStart(id)
     local watcher = ui_watchers[id]
-    if watcher then watcher:start({ Watcher.windowMoved, Watcher.windowResized }) end
+    if watcher then watcher:start({ Watcher.windowMoved, Watcher.windowResized, Watcher.elementDestroyed }) end
 end
 
 ---stop a UI watcher
@@ -254,14 +255,12 @@ end
 
 -- Virtual workspace support: snapshot and restore tiling state per space
 
----deep-copy window_list and x_positions for a given space
----@param space Space
----@return table snapshot
-function State.snapshotSpace(space)
+---copy window columns and x positions so the result shares no tables with the source
+local function copyState(wl_src, xp_src)
     local wl = nil
-    if window_list[space] then
+    if wl_src then
         wl = {}
-        for col, rows in ipairs(window_list[space]) do
+        for col, rows in ipairs(wl_src) do
             wl[col] = {}
             for row, win in ipairs(rows) do
                 wl[col][row] = win
@@ -269,12 +268,20 @@ function State.snapshotSpace(space)
         end
     end
     local xp = nil
-    if x_positions[space] then
+    if xp_src then
         xp = {}
-        for id, x in pairs(x_positions[space]) do
+        for id, x in pairs(xp_src) do
             xp[id] = x
         end
     end
+    return wl, xp
+end
+
+---deep-copy window_list and x_positions for a given space
+---@param space Space
+---@return table snapshot
+function State.snapshotSpace(space)
+    local wl, xp = copyState(window_list[space], x_positions[space])
     return { window_list = wl, x_positions = xp }
 end
 
@@ -291,8 +298,8 @@ function State.restoreSpace(space, snapshot)
         end
     end
     if snapshot and snapshot.window_list then
-        window_list[space] = snapshot.window_list
-        x_positions[space] = snapshot.x_positions
+        -- copy: callers keep editing stored snapshots, which must not leak into live state
+        window_list[space], x_positions[space] = copyState(snapshot.window_list, snapshot.x_positions)
         update_index(space)
     else
         window_list[space] = nil

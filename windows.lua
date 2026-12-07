@@ -341,7 +341,8 @@ function Windows.replaceTabWindow(new_window)
     local old_window, col, row = findTrackedByPidAndFrame(space, app:pid(), new_window:frame())
     if not old_window then return nil end
 
-    -- Swap in-place
+    -- Swap in-place; drop the old tab's index so it can be re-added when shown again
+    codex.state.windowIndex(old_window, true)
     codex.state.uiWatcherDelete(old_window:id())
     codex.state.windowList(space, col)[row] = new_window
     codex.state.uiWatcherCreate(new_window)

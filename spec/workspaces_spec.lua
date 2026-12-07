@@ -1980,4 +1980,103 @@ describe("Codex.workspaces", function()
             assert.is_nil(work_ids[1])
         end)
     end)
+    describe("reload persistence", function()
+        local store
+
+        -- Simulate hs.reload: run the shutdown hook, then load a fresh module
+        -- over a fresh tiling state, keeping only hs.settings.
+        local function reload(tiled_ids)
+            hs.shutdownCallback()
+            hs.shutdownCallback = nil
+            State.init(mock_codex)
+            for col, id in ipairs(tiled_ids or {}) do
+                State.windowList(1)[col] = { Mocks._window_registry[id] }
+            end
+            Mocks.restore_io() -- require under stubbed IO breaks the luarocks loader
+            package.loaded["workspaces"] = nil
+            Workspaces = require("workspaces")
+            Workspaces.init(mock_codex)
+            Mocks.stub_io()
+        end
+
+        local function tiledIds()
+            local ids = {}
+            for _, col in ipairs(State.windowList(1)) do ids[#ids + 1] = col[1]:id() end
+            return ids
+        end
+
+        before_each(function()
+            store = {}
+            hs.settings.get = function(key) return store[key] end
+            hs.settings.set = function(key, val) store[key] = val end
+            hs.shutdownCallback = nil
+        end)
+
+        it("keeps a moved window on the workspace it was moved to", function()
+            local safari = makeWin(1, "Safari", "Safari", 100)
+            all_filter_windows = { safari }
+            setupStandard({ appRules = { Safari = "personal" } })
+            focused_window = safari
+            Workspaces.moveWindowTo("work")
+
+            reload()
+            setupStandard({ appRules = { Safari = "personal" } })
+
+            assert.is_true(Workspaces.windowIds("work")[1])
+            assert.is_nil(Workspaces.windowIds("personal")[1])
+        end)
+
+        it("returns to the active workspace", function()
+            local a = makeWin(1, "A", "Notes", 100)
+            local b = makeWin(2, "B", "Safari", 200)
+            all_filter_windows = { a, b }
+            setupStandard({ appRules = { Safari = "work" } })
+            Workspaces.switchTo("work")
+
+            reload()
+            setupStandard({ appRules = { Safari = "work" } })
+
+            assert.are.equal("work", Workspaces.currentSpace())
+            assert.is_true(Workspaces.windowIds("personal")[1])
+        end)
+
+        it("restores the column order of the active workspace", function()
+            local a, b, c = makeWin(1), makeWin(2), makeWin(3)
+            all_filter_windows = { a, b, c }
+            State.windowList(1)[1] = { c }
+            State.windowList(1)[2] = { a }
+            State.windowList(1)[3] = { b }
+            setupStandard()
+
+            reload({ 1, 2, 3 })
+            setupStandard()
+
+            assert.are.same({ 3, 1, 2 }, tiledIds())
+        end)
+
+        it("ignores a saved window id now owned by a different process", function()
+            local safari = makeWin(1, "Safari", "Safari", 100)
+            all_filter_windows = { safari }
+            setupStandard({ appRules = { Safari = "personal" } })
+            focused_window = safari
+            Workspaces.moveWindowTo("work")
+
+            reload()
+            -- Same window id, different pid: e.g. ids reused after a reboot
+            all_filter_windows = { makeWin(1, "Other", "Safari", 999) }
+            setupStandard({ appRules = { Safari = "personal" } })
+
+            assert.is_true(Workspaces.windowIds("personal")[1])
+        end)
+
+        it("still runs a previously installed shutdown hook", function()
+            local called = false
+            hs.shutdownCallback = function() called = true end
+            setupStandard()
+
+            hs.shutdownCallback()
+
+            assert.is_true(called)
+        end)
+    end)
 end)

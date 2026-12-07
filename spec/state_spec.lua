@@ -365,6 +365,27 @@ describe("Codex.state", function()
             assert.is_nil(State.windowIndex(w1))
         end)
 
+        it("should not share tables with the snapshot it restored", function()
+            local space = 1
+            local w1 = Mocks.mock_window(10, "W1")
+            local w2 = Mocks.mock_window(20, "W2")
+            local snap = {
+                window_list = { { w1 }, { w2 } },
+                x_positions = { [10] = 0, [20] = 500 },
+            }
+
+            State.restoreSpace(space, snap)
+            -- Workspaces edits stored snapshots in place (e.g. removeFromSnapshot
+            -- on window destroy); that must not reach the live tiling state.
+            table.remove(snap.window_list, 1)
+            snap.x_positions[10] = nil
+
+            assert.are.equal(w1, State.windowList(space, 1, 1))
+            assert.are.equal(w2, State.windowList(space, 2, 1))
+            assert.are.same({ space = 1, col = 2, row = 1 }, State.windowIndex(w2))
+            assert.are.equal(0, State.xPositions(space)[10])
+        end)
+
         it("should clear space when restoring nil", function()
             local space = 1
             local w1 = Mocks.mock_window(10, "W1")
