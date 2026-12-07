@@ -163,6 +163,26 @@ describe("Codex.windows", function()
             assert.are.equal(win3, state.window_list[1][3][1])  -- col 3 unchanged
         end)
 
+        it("should re-tile the original tab after a replacing tab closes", function()
+            local frame = { x = 200, y = 0, w = 100, h = 100 }
+            local other = mock_window(101, "Other", { x = 0, y = 0, w = 100, h = 100 })
+            local tab1 = mock_window(102, "Tab 1", frame, "Ghostty", 5000)
+            Windows.addWindow(other)
+            Windows.addWindow(tab1)
+
+            -- New tab opens and takes over the slot (no notVisible for tab1)
+            local tab2 = mock_window(103, "Tab 2", frame, "Ghostty", 5000)
+            Windows.replaceTabWindow(tab2)
+            -- New tab closes; the app shows tab1 again
+            Windows.removeWindow(tab2, true)
+            Windows.addWindow(tab1)
+
+            local state = State.get()
+            assert.are.equal(2, #state.window_list[1])
+            assert.are.equal(tab1, state.window_list[1][2][1])
+            assert.are.same({ space = 1, col = 2, row = 1 }, State.windowIndex(tab1))
+        end)
+
         it("should not replace when app differs", function()
             local frame = { x = 200, y = 0, w = 100, h = 100 }
             local win1 = mock_window(101, "Tab 1", frame, "Ghostty", 5000)
