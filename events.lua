@@ -13,6 +13,7 @@ local Spaces <const> = hs.spaces
 local Timer <const> = hs.timer
 local Window <const> = hs.window
 local WindowFilter <const> = hs.window.filter
+local Watcher <const> = hs.uielement.watcher
 
 local Events = {}
 Events.__index = Events
@@ -127,15 +128,23 @@ function Events.windowEventHandler(window, event, self)
     elseif event == "windowNotVisible" then
         space = self.windows.removeWindow(window)
         -- Closing a native tab reveals a sibling tab without any visible or
-        -- focused event, so tile whatever window took focus once it settles.
+        -- focused event (the window filter may never have seen it), so tile
+        -- the app's own focused window once it settles. System-wide focus is
+        -- unreliable here: overlays like Homerow can hold it.
+        local app = window:application()
         Timer.doAfter(Window.animationDuration, function()
-            local focused = Window.focusedWindow()
-            if not focused or not focused:id() or focused:id() == window:id() then return end
-            if self.state.windowIndex(focused) or self.state.isHidden(focused:id())
-                or self.floating.isFloating(focused) then return end
-            local sp = self.windows.addWindow(focused)
+            local revealed = app and app:focusedWindow()
+            if not revealed or not revealed:id() or revealed:id() == window:id() then return end
+            if self.state.windowIndex(revealed) then return end
+            if self.workspaces then self.workspaces.onWindowCreated(revealed) end
+            if self.state.isHidden(revealed:id()) or self.floating.isFloating(revealed) then return end
+            local sp = self.windows.addWindow(revealed)
             if sp then self:tileSpace(sp) end
         end)
+    elseif event == Watcher.elementDestroyed then
+        -- From the window's own watcher: catches windows the filter never tracked
+        if self.state.windowIndex(window) then space = self.windows.removeWindow(window) end
+        if self.workspaces then self.workspaces.onWindowDestroyed(window) end
     elseif event == "windowFullscreened" then
         space = self.windows.removeWindow(window, true) -- don't focus new window if fullscreened
     elseif event == "AXWindowMoved" or event == "AXWindowResized" then

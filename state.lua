@@ -116,7 +116,8 @@ end
 function State.uiWatcherCreate(window)
     local id = window:id()
     ui_watchers[id] = window:newWatcher(
-        function(window, event, _, self)
+        -- pass the tracked window: a destroyed element can no longer report its id
+        function(_, event, _, self)
             codex.events.windowEventHandler(window, event, self)
         end, codex)
     State.uiWatcherStart(id)
@@ -133,7 +134,7 @@ end
 ---@param id number Window ID
 function State.uiWatcherStart(id)
     local watcher = ui_watchers[id]
-    if watcher then watcher:start({ Watcher.windowMoved, Watcher.windowResized }) end
+    if watcher then watcher:start({ Watcher.windowMoved, Watcher.windowResized, Watcher.elementDestroyed }) end
 end
 
 ---stop a UI watcher
