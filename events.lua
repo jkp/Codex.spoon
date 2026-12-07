@@ -135,6 +135,8 @@ function Events.windowEventHandler(window, event, self)
         Timer.doAfter(Window.animationDuration, function()
             local revealed = app and app:focusedWindow()
             if not revealed or not revealed:id() or revealed:id() == window:id() then return end
+            -- the window filter's own tests: it hasn't seen this window, so check it directly
+            if not revealed:isVisible() or not revealed:isStandard() or revealed:isFullScreen() then return end
             if self.state.windowIndex(revealed) then return end
             if self.workspaces then self.workspaces.onWindowCreated(revealed) end
             if self.state.isHidden(revealed:id()) or self.floating.isFloating(revealed) then return end
