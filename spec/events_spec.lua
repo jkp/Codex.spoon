@@ -52,8 +52,12 @@ describe("Codex.events", function()
             local tab2 = mock_window(103, "Tab 2", frame, "Ghostty", 5000)
             Windows.replaceTabWindow(tab2)
 
-            -- Close tab2: macOS reveals tab1 and focuses it silently
-            focused_window = tab1
+            -- Close tab2: macOS reveals tab1 silently, while another app's
+            -- overlay (e.g. Homerow) holds system-wide focus
+            focused_window = mock_window(900, "Overlay", nil, "Homerow", 9000)
+            local app = tab2.application()
+            app.focusedWindow = function() return tab1 end
+            tab2.application = function() return app end
             Events.windowEventHandler(tab2, "windowNotVisible", mock_codex)
             fireTimers()
 
@@ -68,7 +72,9 @@ describe("Codex.events", function()
             Windows.addWindow(tab2)
             State.is_floating[102] = true
 
-            focused_window = tab1
+            local app = tab2.application()
+            app.focusedWindow = function() return tab1 end
+            tab2.application = function() return app end
             Events.windowEventHandler(tab2, "windowNotVisible", mock_codex)
             fireTimers()
 
@@ -81,11 +87,59 @@ describe("Codex.events", function()
             Windows.addWindow(tab2)
             State.setHidden(102, true)
 
-            focused_window = tab1
+            local app = tab2.application()
+            app.focusedWindow = function() return tab1 end
+            tab2.application = function() return app end
             Events.windowEventHandler(tab2, "windowNotVisible", mock_codex)
             fireTimers()
 
             assert.is_false(State.isTiled(102))
+        end)
+
+        it("registers the revealed tab with workspaces so it parks on switch", function()
+            local tab1 = mock_window(102, "Tab 1", nil, "Ghostty", 5000)
+            local tab2 = mock_window(103, "Tab 2", nil, "Ghostty", 5000)
+            Windows.addWindow(tab2)
+            local registered = {}
+            mock_codex.workspaces = { onWindowCreated = function(w) registered[#registered + 1] = w:id() end }
+            local app = tab2.application()
+            app.focusedWindow = function() return tab1 end
+            tab2.application = function() return app end
+
+            Events.windowEventHandler(tab2, "windowNotVisible", mock_codex)
+            fireTimers()
+            mock_codex.workspaces = nil
+
+            assert.are.same({ 102 }, registered)
+        end)
+    end)
+
+    describe("window destroyed (seen by its own watcher)", function()
+        it("removes a tiled window the window filter never tracked", function()
+            local a = mock_window(101, "A")
+            local b = mock_window(102, "B", { x = 200, y = 0, w = 100, h = 100 })
+            Windows.addWindow(a)
+            Windows.addWindow(b)
+
+            Events.windowEventHandler(b, hs.uielement.watcher.elementDestroyed, mock_codex)
+
+            assert.is_false(State.isTiled(102))
+            assert.are.equal(a, State.windowList(1, 1, 1))
+            assert.is_nil(State.windowList(1, 2))
+        end)
+
+        it("does not log an error when the filter already removed it", function()
+            local a = mock_window(101, "A")
+            Windows.addWindow(a)
+            Windows.removeWindow(a, true)
+            local errors = 0
+            local e = mock_codex.logger.e
+            mock_codex.logger.e = function() errors = errors + 1 end
+
+            Events.windowEventHandler(a, hs.uielement.watcher.elementDestroyed, mock_codex)
+            mock_codex.logger.e = e
+
+            assert.are.equal(0, errors)
         end)
     end)
 end)

@@ -195,6 +195,7 @@ function M.init_mocks(modules)
             watcher = {
                 windowMoved = "windowMoved",
                 windowResized = "windowResized",
+                elementDestroyed = "AXUIElementDestroyed",
             },
         },
         window = {
