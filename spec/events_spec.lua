@@ -96,6 +96,27 @@ describe("Codex.events", function()
             assert.is_false(State.isTiled(102))
         end)
 
+        for _, case in ipairs({
+            { "hidden (app hidden with Cmd-H)", "isVisible", false },
+            { "not a standard window (dialog, panel)", "isStandard", false },
+            { "fullscreen", "isFullScreen", true },
+        }) do
+            it("leaves a revealed window untiled when it is " .. case[1], function()
+                local tab1 = mock_window(102, "Tab 1", nil, "Ghostty", 5000)
+                local tab2 = mock_window(103, "Tab 2", nil, "Ghostty", 5000)
+                Windows.addWindow(tab2)
+                tab1[case[2]] = function() return case[3] end
+                local app = tab2.application()
+                app.focusedWindow = function() return tab1 end
+                tab2.application = function() return app end
+
+                Events.windowEventHandler(tab2, "windowNotVisible", mock_codex)
+                fireTimers()
+
+                assert.is_false(State.isTiled(102))
+            end)
+        end
+
         it("registers the revealed tab with workspaces so it parks on switch", function()
             local tab1 = mock_window(102, "Tab 1", nil, "Ghostty", 5000)
             local tab2 = mock_window(103, "Tab 2", nil, "Ghostty", 5000)
