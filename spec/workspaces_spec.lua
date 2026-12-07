@@ -1992,9 +1992,11 @@ describe("Codex.workspaces", function()
             for col, id in ipairs(tiled_ids or {}) do
                 State.windowList(1)[col] = { Mocks._window_registry[id] }
             end
+            Mocks.restore_io() -- require under stubbed IO breaks the luarocks loader
             package.loaded["workspaces"] = nil
             Workspaces = require("workspaces")
             Workspaces.init(mock_codex)
+            Mocks.stub_io()
         end
 
         local function tiledIds()
