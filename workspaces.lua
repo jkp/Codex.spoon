@@ -42,6 +42,10 @@ local jump_window = {}   -- "category:workspace" -> window ref (lazy-validated c
 local prev_jump = nil    -- { workspace = name, window_id = id } for toggle-jump
 local mark = nil         -- { workspace, window_id } — user-set anchor
 local mark_return = nil  -- { workspace, window_id } — auto-saved on jump-to-mark
+local saved_ws = {}      -- window_id -> { ws, pid, col, row } persisted by the previous load
+
+---hs.settings key for persisting workspace membership, order and the active workspace
+local PersistKey <const> = "Codex_workspaces"
 
 ---user callback, called with workspace name after switching
 ---@type fun(name: string)|nil
@@ -62,10 +66,24 @@ local function stripInvisible(s)
     return s:gsub("\xe2\x80[\x8b-\x8f]", ""):gsub("\xef\xbb\xbf", "")
 end
 
----resolve the workspace for a window using title rules then app rules
+---saved entry for a window from the previous load, if it still applies
+---@param win userdata hs.window
+---@return table|nil
+local function _savedEntry(win)
+    local s = saved_ws[win:id()]
+    if not s or not ws_windows[s.ws] then return nil end
+    -- window ids are reused after a reboot; only trust the same process
+    local app = win:application()
+    if not app or app:pid() ~= s.pid then return nil end
+    return s
+end
+
+---resolve the workspace for a window: where it was before reload, then title rules, then app rules
 ---@param win userdata hs.window
 ---@return string|nil workspace name, or nil to use default
 local function resolveWorkspace(win)
+    local saved = _savedEntry(win)
+    if saved then return saved.ws end
     local title = win:title()
     if title then
         for _, rule in ipairs(title_rules) do
@@ -227,6 +245,38 @@ local function _reorderColumns(window_list, workspace_name)
     return result
 end
 
+---put windows back in the columns and rows they held before reload;
+---windows with no saved position keep their columns, after the restored ones
+---@param window_list table|nil array of columns
+---@return table|nil reordered window_list
+local function _applySavedOrder(window_list)
+    if not window_list then return window_list end
+    local by_col, cols, rest = {}, {}, {}
+    for _, col in ipairs(window_list) do
+        local leftover = {}
+        for _, win in ipairs(col) do
+            local s = _savedEntry(win)
+            if s and s.col and s.ws == win_ws[win:id()] then
+                if not by_col[s.col] then by_col[s.col] = {}; cols[#cols + 1] = s.col end
+                table.insert(by_col[s.col], { win = win, row = s.row or 0 })
+            else
+                leftover[#leftover + 1] = win
+            end
+        end
+        if #leftover > 0 then rest[#rest + 1] = leftover end
+    end
+    table.sort(cols)
+    local result = {}
+    for _, c in ipairs(cols) do
+        table.sort(by_col[c], function(a, b) return a.row < b.row end)
+        local column = {}
+        for _, e in ipairs(by_col[c]) do column[#column + 1] = e.win end
+        result[#result + 1] = column
+    end
+    for _, column in ipairs(rest) do result[#result + 1] = column end
+    return result
+end
+
 ---record a window as pending insertion into its workspace's tiling state.
 ---Snapshots only cover windows that were tiled when the snapshot was taken, so
 ---a window parked before it was ever tiled is invisible to the restore path.
@@ -350,7 +400,7 @@ local function _initialPark()
     -- Reorder non-current workspace snapshots to match column specs
     for ws_name, snap in pairs(ws_snapshots) do
         if snap.window_list then
-            snap.window_list = _reorderColumns(snap.window_list, ws_name)
+            snap.window_list = _applySavedOrder(_reorderColumns(snap.window_list, ws_name))
         end
     end
 
@@ -392,14 +442,12 @@ local function _initialPark()
     codex.events.paused = false
     codex:tileSpace(space)
 
-    -- Reorder current workspace columns to match spec, then retile
-    if ws_columns[current] then
-        local snap = codex.state.snapshotSpace(space)
-        if snap and snap.window_list and #snap.window_list > 0 then
-            snap.window_list = _reorderColumns(snap.window_list, current)
-            codex.state.restoreSpace(space, snap)
-            codex:tileSpace(space)
-        end
+    -- Reorder current workspace columns to match spec and saved order, then retile
+    local snap = codex.state.snapshotSpace(space)
+    if snap and snap.window_list and #snap.window_list > 0 then
+        snap.window_list = _applySavedOrder(_reorderColumns(snap.window_list, current))
+        codex.state.restoreSpace(space, snap)
+        codex:tileSpace(space)
     end
 
     switching = false
@@ -486,7 +534,22 @@ function Workspaces.setup(opts)
     for _, name in ipairs(names) do
         ws_windows[name] = {}
     end
-    current = names[1]
+
+    -- Pick up where the previous load left off (see Workspaces.persist)
+    local saved = hs.settings.get(PersistKey)
+    saved_ws = {}
+    if type(saved) == "table" then
+        for _, e in ipairs(saved.windows or {}) do
+            if e.id and e.pid and e.ws then saved_ws[e.id] = e end
+        end
+    end
+    current = (type(saved) == "table" and ws_windows[saved.current] and saved.current) or names[1]
+
+    local previous_shutdown = hs.shutdownCallback
+    hs.shutdownCallback = function()
+        Workspaces.persist()
+        if previous_shutdown then previous_shutdown() end
+    end
 
     -- Block focus-triggered workspace switches during setup
     switching = true
@@ -1073,6 +1136,46 @@ function Workspaces.onWindowFocused(win)
             _doSwitch(win_ws[id])
         end
     end)
+end
+
+---save workspace membership, column order and the active workspace so the
+---next load (e.g. hs.reload) restores them; runs from hs.shutdownCallback
+function Workspaces.persist()
+    local entries, placed = {}, {}
+    local function place(name, window_list)
+        for col, rows in ipairs(window_list or {}) do
+            for row, win in ipairs(rows) do
+                local ok, id = pcall(function() return win:id() end)
+                if ok and id and win_ws[id] == name and win_pid[id] and not placed[id] then
+                    placed[id] = true
+                    entries[#entries + 1] = { id = id, pid = win_pid[id], ws = name, col = col, row = row }
+                end
+            end
+        end
+    end
+
+    local screen = Screen.mainScreen()
+    local space = screen and Spaces.activeSpaces()[screen:getUUID()]
+    if space and ws_layout[current] ~= "unmanaged" then
+        place(current, codex.state.snapshotSpace(space).window_list)
+    end
+    for name in pairs(ws_windows) do
+        if name ~= current then
+            local snap = validateSnapshot(ws_snapshots[name], name)
+            local cols = {}
+            for _, col in ipairs(snap and snap.window_list or {}) do cols[#cols + 1] = col end
+            for _, p in ipairs(ws_pending[name] or {}) do cols[#cols + 1] = { p.win } end
+            place(name, cols)
+        end
+    end
+    -- windows with no tiled position (floating, unmanaged) keep their workspace only
+    for id, name in pairs(win_ws) do
+        if not placed[id] and win_pid[id] then
+            entries[#entries + 1] = { id = id, pid = win_pid[id], ws = name }
+        end
+    end
+
+    hs.settings.set(PersistKey, { current = current, windows = entries })
 end
 
 ---get current workspace name
