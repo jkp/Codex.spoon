@@ -126,6 +126,16 @@ function Events.windowEventHandler(window, event, self)
         end
     elseif event == "windowNotVisible" then
         space = self.windows.removeWindow(window)
+        -- Closing a native tab reveals a sibling tab without any visible or
+        -- focused event, so tile whatever window took focus once it settles.
+        Timer.doAfter(Window.animationDuration, function()
+            local focused = Window.focusedWindow()
+            if not focused or not focused:id() or focused:id() == window:id() then return end
+            if self.state.windowIndex(focused) or self.state.isHidden(focused:id())
+                or self.floating.isFloating(focused) then return end
+            local sp = self.windows.addWindow(focused)
+            if sp then self:tileSpace(sp) end
+        end)
     elseif event == "windowFullscreened" then
         space = self.windows.removeWindow(window, true) -- don't focus new window if fullscreened
     elseif event == "AXWindowMoved" or event == "AXWindowResized" then
